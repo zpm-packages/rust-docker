@@ -1,0 +1,176 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")/.."
+
+# Let Compose handle dotenv quoting, interpolation, and shell overrides.
+compose_environment() {
+    set -- --env-file .env.example
+    if [ -f .env ]; then
+        set -- "$@" --env-file .env
+    fi
+    printf 'services: {}\n' | docker compose "$@" -f - config --environment
+}
+
+configuration=$(compose_environment)
+
+setting() {
+    printf '%s\n' "$configuration" | awk -v name="$1=" 'index($0, name) == 1 { print substr($0, length(name) + 1); exit }'
+}
+
+local_endpoint() (
+    endpoint=${1#*://}
+    endpoint=${endpoint%%/*}
+    endpoint=${endpoint%%\?*}
+    host=${endpoint##*@}
+    case "$host" in
+        ''|localhost|localhost:*|127.0.0.1|127.0.0.1:*|'[::1]'|'[::1]':*|"$2"|"$2":*) return 0 ;;
+        *) return 1 ;;
+    esac
+)
+
+add_feature() {
+    DOCKER_FEATURES="${DOCKER_FEATURES:+$DOCKER_FEATURES }laravel-rust/$1"
+}
+
+add_profile() {
+    COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}$1"
+}
+
+DOCKER_FEATURES=
+COMPOSE_PROFILES=$(setting COMPOSE_PROFILES)
+DB_CONNECTION=$(setting DB_CONNECTION)
+DB_CONNECTION=${DB_CONNECTION:-postgres}
+database_url=$(setting DATABASE_URL)
+
+case "$DB_CONNECTION" in
+    postgres) database_feature=postgres; database_service=postgres; database_port=5432 ;;
+    mysql) database_feature=mysql; database_service=mysql; database_port=3306 ;;
+    mariadb) database_feature=mysql; database_service=mariadb; database_port=3306 ;;
+    sqlite) database_feature=sqlite; database_service=; database_port= ;;
+    *) printf 'Unsupported DB_CONNECTION for Docker: %s\n' "$DB_CONNECTION" >&2; exit 1 ;;
+esac
+add_feature "database-$database_feature"
+
+DOCKER_DATABASE_FILE=docker/disabled.yaml
+DOCKER_RUN_MIGRATIONS=true
+if [ "$DB_CONNECTION" = sqlite ]; then
+    case "$database_url" in
+        sqlite:*) DOCKER_DATABASE_URL=$database_url ;;
+        *) DOCKER_DATABASE_URL='sqlite://storage/app/database.sqlite?mode=rwc' ;;
+    esac
+else
+    case "$database_url" in
+        "$DB_CONNECTION"\://*|postgresql://*) database_endpoint=$database_url ;;
+        *) database_endpoint= ;;
+    esac
+    if local_endpoint "$database_endpoint" "$database_service"; then
+        DOCKER_DATABASE_FILE=docker/$database_service.yaml
+        DOCKER_DATABASE_URL="$DB_CONNECTION://laravel:laravel@$database_service:$database_port/laravel"
+    else
+        DOCKER_DATABASE_URL=$database_url
+        DOCKER_RUN_MIGRATIONS=false
+    fi
+fi
+export DB_CONNECTION DOCKER_DATABASE_FILE DOCKER_DATABASE_URL DOCKER_RUN_MIGRATIONS
+
+queue=$(setting QUEUE_CONNECTION)
+case "$queue" in
+    sync|null) ;;
+    *) add_profile worker ;;
+esac
+
+cache=$(setting CACHE_STORE)
+session=$(setting SESSION_DRIVER)
+redis_url=$(setting REDIS_URL)
+if [ "$cache" = redis ] || [ "$session" = redis ] || [ "$queue" = redis ]; then
+    add_feature redis
+    if local_endpoint "$redis_url" redis; then
+        export DOCKER_REDIS_FILE=docker/redis.yaml DOCKER_REDIS_URL=redis://redis:6379
+    fi
+fi
+
+if [ "$(setting BROADCAST_CONNECTION)" = reverb ] && local_endpoint "$(setting REVERB_HOST)" reverb; then
+    add_feature reverb
+    add_profile reverb
+    reverb_port=$(setting REVERB_PORT)
+    export DOCKER_REVERB_PORT="${DOCKER_REVERB_PORT:-${reverb_port:-8080}}"
+    export DOCKER_REVERB_HOST=reverb DOCKER_REVERB_INTERNAL_PORT=8080
+fi
+
+aws_local=false
+if [ "$(setting FILESYSTEM_DISK)" = s3 ]; then
+    add_feature s3
+    if local_endpoint "$(setting AWS_ENDPOINT)" rustfs; then
+        aws_local=true
+        bucket=$(setting AWS_BUCKET)
+        export DOCKER_STORAGE_FILE=docker/rustfs.yaml DOCKER_AWS_ENDPOINT=http://rustfs:9000
+        export DOCKER_AWS_BUCKET="${bucket:-local}" DOCKER_AWS_PATH_STYLE=true
+    fi
+fi
+
+if [ "$queue" = sqs ]; then
+    add_feature sqs
+    if local_endpoint "$(setting AWS_ENDPOINT_URL_SQS)" elasticmq; then
+        aws_local=true
+        export DOCKER_QUEUE_FILE=docker/elasticmq.yaml DOCKER_SQS_ENDPOINT=http://elasticmq:9324
+        export DOCKER_SQS_PREFIX=http://elasticmq:9324/000000000000
+    fi
+fi
+
+if [ "$(setting MAIL_MAILER)" = ses ]; then
+    add_feature ses
+    if local_endpoint "$(setting AWS_ENDPOINT_URL_SESV2)" ses; then
+        aws_local=true
+        export DOCKER_MAIL_FILE=docker/ses.yaml DOCKER_SES_ENDPOINT=http://ses:8005
+    fi
+fi
+
+if [ "$aws_local" = true ]; then
+    key=$(setting AWS_ACCESS_KEY_ID)
+    secret=$(setting AWS_SECRET_ACCESS_KEY)
+    export DOCKER_AWS_ACCESS_KEY_ID="${key:-laravel}" DOCKER_AWS_SECRET_ACCESS_KEY="${secret:-laravel-local}"
+fi
+
+case "$(setting SEARCH_ENGINE)" in
+    meilisearch)
+        add_feature search
+        if local_endpoint "$(setting MEILISEARCH_HOST)" meilisearch; then
+            export DOCKER_SEARCH_FILE=docker/meilisearch.yaml DOCKER_MEILISEARCH_HOST=http://meilisearch:7700
+        fi
+        ;;
+    typesense)
+        add_feature search
+        if local_endpoint "$(setting TYPESENSE_HOST)" typesense; then
+            export DOCKER_SEARCH_FILE=docker/typesense.yaml DOCKER_TYPESENSE_HOST=typesense
+            export DOCKER_TYPESENSE_PORT=8108 DOCKER_TYPESENSE_PROTOCOL=http
+        fi
+        ;;
+esac
+
+traces=$(setting OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)
+traces_base=$(setting OTEL_EXPORTER_OTLP_ENDPOINT)
+if [ -z "$traces" ] && [ -n "$traces_base" ]; then
+    traces=${traces_base%/}/v1/traces
+fi
+if [ -n "$traces" ] && [ "$(setting OTEL_SDK_DISABLED)" != true ] && [ "$(setting OTEL_TRACES_EXPORTER)" != none ]; then
+    add_feature opentelemetry
+    if local_endpoint "$traces" jaeger; then
+        export DOCKER_TRACING_FILE=docker/jaeger.yaml DOCKER_TRACES_ENDPOINT=http://jaeger:4318/v1/traces
+    fi
+fi
+
+if [ "$(setting DOCKER_VITE)" = true ]; then
+    export DOCKER_VITE_FILE=docker/vite.yaml
+elif [ "$(setting INERTIA_SSR)" = true ]; then
+    export DOCKER_SSR_FILE=docker/ssr.yaml
+fi
+
+export COMPOSE_PROFILES DOCKER_FEATURES
+
+case "${1:-up}" in
+    up) [ "$#" -eq 0 ] || shift; set -- up --build --remove-orphans "$@" ;;
+    down) shift; set -- --profile '*' down --remove-orphans "$@" ;;
+esac
+
+exec docker compose "$@"

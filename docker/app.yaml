@@ -1,0 +1,100 @@
+x-application: &application
+  image: ${COMPOSE_PROJECT_NAME}-app
+  env_file:
+    - .env.example
+    - path: .env
+      required: false
+  environment:
+    APP_ENV: ${APP_ENV:-local}
+    APP_DEBUG: ${APP_DEBUG:-true}
+    APP_KEY: ${APP_KEY:-}
+    APP_URL: ${APP_URL:-http://localhost:${LARAVEL_DOCKER_PORT:-8000}}
+    DB_CONNECTION: ${DB_CONNECTION:-postgres}
+    DATABASE_URL: ${DOCKER_DATABASE_URL:-postgres://laravel:laravel@postgres:5432/laravel}
+    CACHE_STORE: ${CACHE_STORE:-database}
+    SESSION_DRIVER: ${SESSION_DRIVER:-database}
+    QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
+    BROADCAST_CONNECTION: ${BROADCAST_CONNECTION:-log}
+    FILESYSTEM_DISK: ${FILESYSTEM_DISK:-local}
+    MAIL_MAILER: ${MAIL_MAILER:-log}
+    SEARCH_ENGINE: ${SEARCH_ENGINE:-database}
+    INERTIA_SSR: ${INERTIA_SSR:-false}
+    SERVER_HOST: 0.0.0.0
+    SERVER_PORT: '8000'
+    DOCKER_RUN_MIGRATIONS: ${DOCKER_RUN_MIGRATIONS:-true}
+    REDIS_URL: ${DOCKER_REDIS_URL:-${REDIS_URL:-redis://127.0.0.1:6379}}
+    REVERB_APP_ID: ${REVERB_APP_ID:-local}
+    REVERB_APP_KEY: ${REVERB_APP_KEY:-local-key}
+    REVERB_APP_SECRET: ${REVERB_APP_SECRET:-local-secret}
+    REVERB_HOST: ${DOCKER_REVERB_HOST:-${REVERB_HOST:-localhost}}
+    REVERB_PORT: ${DOCKER_REVERB_INTERNAL_PORT:-${REVERB_PORT:-8080}}
+    AWS_ENDPOINT: ${DOCKER_AWS_ENDPOINT:-${AWS_ENDPOINT:-}}
+    AWS_ACCESS_KEY_ID: ${DOCKER_AWS_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}
+    AWS_SECRET_ACCESS_KEY: ${DOCKER_AWS_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}
+    AWS_BUCKET: ${DOCKER_AWS_BUCKET:-${AWS_BUCKET:-}}
+    AWS_USE_PATH_STYLE_ENDPOINT: ${DOCKER_AWS_PATH_STYLE:-${AWS_USE_PATH_STYLE_ENDPOINT:-false}}
+    AWS_ENDPOINT_URL_SQS: ${DOCKER_SQS_ENDPOINT:-${AWS_ENDPOINT_URL_SQS:-}}
+    AWS_ENDPOINT_URL_SESV2: ${DOCKER_SES_ENDPOINT:-${AWS_ENDPOINT_URL_SESV2:-}}
+    SQS_PREFIX: ${DOCKER_SQS_PREFIX:-${SQS_PREFIX:-}}
+    SQS_QUEUE: ${SQS_QUEUE:-default}
+    SQS_SUFFIX: ${SQS_SUFFIX:-}
+    MEILISEARCH_HOST: ${DOCKER_MEILISEARCH_HOST:-${MEILISEARCH_HOST:-http://localhost:7700}}
+    MEILISEARCH_KEY: ${MEILISEARCH_KEY:-}
+    TYPESENSE_HOST: ${DOCKER_TYPESENSE_HOST:-${TYPESENSE_HOST:-localhost}}
+    TYPESENSE_PORT: ${DOCKER_TYPESENSE_PORT:-${TYPESENSE_PORT:-8108}}
+    TYPESENSE_PROTOCOL: ${DOCKER_TYPESENSE_PROTOCOL:-${TYPESENSE_PROTOCOL:-http}}
+    TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:-local-typesense-key}
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${DOCKER_TRACES_ENDPOINT:-${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}}
+  volumes:
+    - storage:/app/storage
+
+services:
+  app:
+    <<: *application
+    build:
+      context: .
+      args:
+        DOCKER_FEATURES: ${DOCKER_FEATURES:-}
+        INERTIA_SSR: ${INERTIA_SSR:-false}
+        REVERB_PUBLIC_APP_ID: ${VITE_REVERB_APP_KEY:-${REVERB_APP_KEY:-local-key}}
+        VITE_REVERB_HOST: ${VITE_REVERB_HOST:-${REVERB_HOST:-localhost}}
+        VITE_REVERB_PORT: ${DOCKER_REVERB_PORT:-${VITE_REVERB_PORT:-${REVERB_PORT:-8080}}}
+        VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-${REVERB_SCHEME:-http}}
+    ports:
+      - '127.0.0.1:${LARAVEL_DOCKER_PORT:-8000}:8000'
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:8000/up]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  worker:
+    <<: *application
+    profiles: [worker]
+    depends_on:
+      app:
+        condition: service_healthy
+    pull_policy: never
+    command: [queue:work]
+
+  scheduler:
+    <<: *application
+    depends_on:
+      app:
+        condition: service_healthy
+    pull_policy: never
+    command: [schedule:work]
+
+  reverb:
+    <<: *application
+    profiles: [reverb]
+    pull_policy: never
+    depends_on:
+      app:
+        condition: service_started
+    command: [reverb:start, --host=0.0.0.0, --port=8080]
+    ports:
+      - '127.0.0.1:${DOCKER_REVERB_PORT:-8080}:8080'
+
+volumes:
+  storage:

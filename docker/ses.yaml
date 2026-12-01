@@ -1,0 +1,6 @@
+services:
+  ses:
+    image: ghcr.io/domdomegg/aws-ses-v2-local:2.11.0
+    command: [cli.js, --host, 0.0.0.0, --port, '8005']
+    ports:
+      - '127.0.0.1:${DOCKER_SES_PORT:-8005}:8005'

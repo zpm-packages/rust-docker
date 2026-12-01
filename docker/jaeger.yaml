@@ -1,0 +1,5 @@
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.13.0
+    ports:
+      - '127.0.0.1:${DOCKER_JAEGER_PORT:-16686}:16686'

@@ -1,0 +1,11 @@
+services:
+  meilisearch:
+    image: getmeili/meilisearch:v1.33
+    environment:
+      MEILI_ENV: development
+      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:-}
+    volumes:
+      - meilisearch-data:/meili_data
+
+volumes:
+  meilisearch-data:

@@ -1,0 +1,38 @@
+services:
+  app:
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0-alpha.93
+    environment:
+      RUSTFS_ACCESS_KEY: ${DOCKER_AWS_ACCESS_KEY_ID:?set through docker/dev}
+      RUSTFS_SECRET_KEY: ${DOCKER_AWS_SECRET_ACCESS_KEY:?set through docker/dev}
+    volumes:
+      - object-storage:/data
+
+  storage-init:
+    image: amazon/aws-cli:2.32.0
+    depends_on: [rustfs]
+    environment:
+      AWS_ACCESS_KEY_ID: ${DOCKER_AWS_ACCESS_KEY_ID:?set through docker/dev}
+      AWS_SECRET_ACCESS_KEY: ${DOCKER_AWS_SECRET_ACCESS_KEY:?set through docker/dev}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_MAX_ATTEMPTS: '1'
+      AWS_BUCKET: ${DOCKER_AWS_BUCKET:?set through docker/dev}
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        for attempt in $$(seq 30); do
+          if aws --endpoint-url http://rustfs:9000 s3api list-buckets >/dev/null; then
+            aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket "$$AWS_BUCKET" ||
+              aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket "$$AWS_BUCKET"
+            exit
+          fi
+          sleep 1
+        done
+        exit 1
+
+volumes:
+  object-storage:

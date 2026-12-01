@@ -5,6 +5,8 @@ import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
+const dockerVitePort = process.env.DOCKER_VITE_PORT;
+
 export default defineConfig({
     lint: {
         ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
@@ -20,6 +22,7 @@ export default defineConfig({
         laravel({
             input: 'resources/js/app.tsx',
             refresh: ['resources/views/**'],
+            hotFile: dockerVitePort ? 'public/vite/hot' : undefined,
             // The Rust server uses HTTP by default.
             detectTls: false,
         }),
@@ -29,7 +32,10 @@ export default defineConfig({
         wgslVitePlugin(),
     ]),
     server: {
-        host: 'localhost',
+        host: dockerVitePort ? '0.0.0.0' : 'localhost',
+        port: dockerVitePort ? Number(dockerVitePort) : undefined,
+        strictPort: Boolean(dockerVitePort),
+        origin: dockerVitePort ? `http://localhost:${dockerVitePort}` : undefined,
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.
         watch: { ignored: ['**/storage/**', '**/target/**'] },
     },

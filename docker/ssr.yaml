@@ -1,0 +1,12 @@
+services:
+  ssr:
+    build:
+      context: .
+      target: ssr
+      args:
+        INERTIA_SSR: 'true'
+        REVERB_PUBLIC_APP_ID: ${VITE_REVERB_APP_KEY:-${REVERB_APP_KEY:-local-key}}
+        VITE_REVERB_HOST: ${VITE_REVERB_HOST:-${REVERB_HOST:-localhost}}
+        VITE_REVERB_PORT: ${DOCKER_REVERB_PORT:-${VITE_REVERB_PORT:-${REVERB_PORT:-8080}}}
+        VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-${REVERB_SCHEME:-http}}
+    network_mode: service:app

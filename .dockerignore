@@ -1,0 +1,9 @@
+.git
+.env*
+.cargo/config.local.toml
+target
+node_modules
+public/build
+public/hot
+bootstrap/ssr
+storage

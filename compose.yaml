@@ -1,0 +1,13 @@
+include:
+  - path:
+      - docker/app.yaml
+      - ${DOCKER_DATABASE_FILE:-docker/postgres.yaml}
+      - ${DOCKER_REDIS_FILE:-docker/disabled.yaml}
+      - ${DOCKER_STORAGE_FILE:-docker/disabled.yaml}
+      - ${DOCKER_QUEUE_FILE:-docker/disabled.yaml}
+      - ${DOCKER_MAIL_FILE:-docker/disabled.yaml}
+      - ${DOCKER_SEARCH_FILE:-docker/disabled.yaml}
+      - ${DOCKER_TRACING_FILE:-docker/disabled.yaml}
+      - ${DOCKER_SSR_FILE:-docker/disabled.yaml}
+      - ${DOCKER_VITE_FILE:-docker/disabled.yaml}
+    project_directory: .

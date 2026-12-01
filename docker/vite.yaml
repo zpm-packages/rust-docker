@@ -1,0 +1,37 @@
+services:
+  app:
+    ports:
+      - '127.0.0.1:${DOCKER_VITE_PORT:-5173}:${DOCKER_VITE_PORT:-5173}'
+    volumes:
+      - vite-hot:/app/public/vite
+      - ./resources/views:/app/resources/views:ro
+
+  vite:
+    build:
+      context: .
+      target: vite
+    env_file:
+      - .env.example
+      - path: .env
+        required: false
+    environment:
+      APP_URL: ${APP_URL:-http://localhost:${LARAVEL_DOCKER_PORT:-8000}}
+      DOCKER_VITE_PORT: ${DOCKER_VITE_PORT:-5173}
+      INERTIA_SSR: ${INERTIA_SSR:-false}
+      VITE_REVERB_APP_KEY: ${VITE_REVERB_APP_KEY:-${REVERB_APP_KEY:-local-key}}
+      VITE_REVERB_HOST: ${VITE_REVERB_HOST:-${REVERB_HOST:-localhost}}
+      VITE_REVERB_PORT: ${DOCKER_REVERB_PORT:-${VITE_REVERB_PORT:-${REVERB_PORT:-8080}}}
+      VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-${REVERB_SCHEME:-http}}
+    volumes:
+      - vite-hot:/app/public/vite
+      - ./resources:/app/resources:ro
+      - ./vite.config.ts:/app/vite.config.ts:ro
+    network_mode: service:app
+    depends_on:
+      app:
+        condition: service_started
+        restart: true
+    init: true
+
+volumes:
+  vite-hot:
